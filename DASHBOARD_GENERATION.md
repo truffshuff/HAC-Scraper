@@ -88,12 +88,18 @@ python3 generate_dashboard.py \
 
 ## Generated Dashboard Structure
 
-The dashboard includes:
+There are two layouts, chosen with `--layout`:
 
-### Now (default tab)
+### Per-student layout (default)
+One tab per student (named with `--student-names`). Each tab opens on that student's current quarter, as reported by their **Current Quarter** sensor. A row of quarter buttons under the student's name ("Q1 · 97.1%", "Q2", ...) switches quarters; the quarter you're viewing is highlighted. Each page uses the full width: the average gauge and stat tiles sit side by side with "Needs attention" below them, course cards run four across (two on a phone), and the student's Trends chart is at the bottom. Quarters with no grades yet show a "No grades posted yet" card above the course list.
+
+### Combined layout (`--layout combined`)
+The students side by side, with these tabs:
+
+#### Now (default tab)
 Opens on each student's current quarter, as reported by their **Current Quarter** sensor (the latest quarter with graded work). It shows the same sections as the quarter tabs below, with the quarter in each student's heading, and switches to the next quarter by itself once that quarter's first grade posts.
 
-### Overview Pages (one tab per quarter)
+#### Overview Pages (one tab per quarter)
 Each quarter tab (**Q1**, **Q2**, ...) has one section per student with:
 - **Heading** with the last-scraped time and a refresh button
 - **GPA gauge** with highest/lowest grade, missing and not-graded counts beside it

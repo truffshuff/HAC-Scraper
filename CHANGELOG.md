@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Per-Student Dashboard Layout**: The generated dashboard now has one tab per student, opening on their current quarter, with quarter buttons ("Q1 · 97.1%") to switch quarters and a full-width layout. The previous side-by-side layout is available with `--layout combined`.
+
 ## [0.4.3] - 2026-10-22
 
 ### Fixed

@@ -5,11 +5,13 @@ Dynamic Dashboard Generator for HAC Grades
 This script generates a complete Lovelace dashboard YAML configuration
 based on the entity metadata created by the HAC Grades integration.
 
-Layout:
-    - One "Qn" overview tab per quarter, with a section per student
-      (GPA gauge, stat tiles, a "needs attention" table, and a card per course).
-    - One hidden subview per student/course/quarter with a native back arrow,
-      category breakdown, grade trend chart, and a full assignment table.
+Layouts (--layout):
+    - per-student (default): one tab per student, opening on their current
+      quarter, with a row of quarter buttons to switch between quarters.
+    - combined: a "Now" tab plus one tab per quarter, with the students side
+      by side.
+    Both include a hidden subview per student/course/quarter with a native
+    back arrow, category breakdown, grade trend chart, and assignment table.
 
 Required frontend cards (HACS):
     - Mushroom (v5+)          custom:mushroom-template-card
@@ -255,7 +257,7 @@ def create_stat_card(entity: str, label: str, icon: str, color: str, value: str)
     }
 
 
-def create_student_stats_grid(student_id: str, quarter: str) -> dict[str, Any]:
+def create_student_stats_grid(student_id: str, quarter: str, columns: int = 12) -> dict[str, Any]:
     """Create the column of headline stats shown beside the GPA gauge."""
     highest = _student_entity(student_id, "highest_grade", quarter)
     lowest = _student_entity(student_id, "lowest_grade", quarter)
@@ -284,7 +286,7 @@ def create_student_stats_grid(student_id: str, quarter: str) -> dict[str, Any]:
             ),
         ],
         # Fixed height matching the gauge so the stat cards don't stretch
-        "grid_options": {"columns": 12, "rows": 4},
+        "grid_options": {"columns": columns, "rows": 4},
         "visibility": _has_data(_student_entity(student_id, "gpa", quarter)),
     }
 
@@ -367,6 +369,7 @@ def create_course_tile(
     course: dict[str, Any],
     quarter: str,
     dashboard_path: str,
+    columns: int = 12,
 ) -> dict[str, Any]:
     """Create a color-coded course card with a grade sparkline."""
     course_clean = course["clean_name"]
@@ -400,7 +403,7 @@ def create_course_tile(
             "navigation_path": f"/{dashboard_path}/{_course_path(quarter, student_id, course_clean)}",
         },
         "hold_action": {"action": "more-info"},
-        "grid_options": {"columns": 12},
+        "grid_options": {"columns": columns},
     }
 
 
@@ -412,6 +415,8 @@ def create_student_section(
     dashboard_path: str,
     entities: dict[str, str],
     show_quarter: bool = False,
+    wide: bool = False,
+    switcher: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Create one student's section on a quarter overview.
 
@@ -423,9 +428,17 @@ def create_student_section(
         dashboard_path: The base path for the dashboard (for navigation links)
         entities: The student's per-student entity IDs (see _student_role_entities)
         show_quarter: Append the quarter to the heading (used on the Now view)
+        wide: Size cards for a section that is the only one on the page:
+            gauge and stats side by side with "Needs attention" below, and
+            course cards four across (two on a phone). Otherwise sized for
+            two students side by side.
+        switcher: Card placed under the heading (the quarter buttons)
     """
     gpa = _student_entity(student_id, "gpa", quarter)
     courses = quarter_courses[student_id]
+    # Course card width on the section's grid (24 columns on a desktop, 12 on
+    # a phone): four across when wide, two across side by side
+    tile_columns = 6 if wide else 12
 
     cards: list[dict[str, Any]] = [
         {
@@ -480,7 +493,13 @@ def create_student_section(
             "icon": "mdi:bookshelf",
         },
     ]
-    cards.extend(create_course_tile(student_id, c, quarter, dashboard_path) for c in courses)
+    if wide:
+        # Hidden until the quarter has grades: there's nothing to flag yet
+        cards[-3]["visibility"] = _has_data(gpa)
+        cards[-2]["visibility"] = _has_data(gpa)
+    if switcher:
+        cards.insert(1, switcher)
+    cards.extend(create_course_tile(student_id, c, quarter, dashboard_path, tile_columns) for c in courses)
     cards.extend(create_student_trend_card(courses, quarter, gpa))
 
     return {"type": "grid", "column_span": 2, "cards": cards}
@@ -594,6 +613,130 @@ def create_now_view(
         "type": "sections",
         "max_columns": 4,
         "sections": sections,
+    }
+
+
+def _student_slug(students: dict[str, Any], student_id: str) -> str:
+    """URL path for a student's tab, e.g. "ashlynn" (or "student-123456" without a name)."""
+    name = students[student_id].get("name")
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") if name else ""
+    return slug or f"student-{student_id}"
+
+
+def create_quarter_switcher(
+    student_id: str,
+    slug: str,
+    quarters: list[str],
+    selected: str,
+    dashboard_path: str,
+) -> dict[str, Any]:
+    """Create the row of quarter buttons ("Q1 · 97.1%") at the top of a student page."""
+    chips = []
+    for q in quarters:
+        gpa = _student_entity(student_id, "gpa", q.lower())
+        is_selected = q == selected
+        chips.append({
+            "type": "template",
+            "entity": gpa,
+            "icon": f"mdi:numeric-{q[-1]}-box" + ("" if is_selected else "-outline"),
+            "icon_color": "blue" if is_selected else "grey",
+            "content": (
+                f"{{% set v = states('{gpa}') | float(none) %}}"
+                f"{q}{{{{ '' if v is none else ' · ' ~ '%.1f' | format(v) ~ '%' }}}}"
+            ),
+            "tap_action": {
+                "action": "navigate",
+                "navigation_path": f"/{dashboard_path}/{slug}-{q.lower()}",
+            },
+        })
+    return {"type": "custom:mushroom-chips-card", "chips": chips, "grid_options": {"columns": "full"}}
+
+
+def _student_page_section(
+    students: dict[str, Any],
+    student_id: str,
+    quarter: str,
+    quarters: list[str],
+    dashboard_path: str,
+) -> dict[str, Any]:
+    """Create a student's full-width section for one quarter, with the quarter switcher."""
+    courses = students[student_id].get("quarters", {}).get(quarter, {}).get("courses", [])
+    return create_student_section(
+        student_id,
+        _student_name(students, student_id),
+        quarter.lower(),
+        {student_id: courses},
+        dashboard_path,
+        _student_role_entities(students, student_id),
+        show_quarter=True,
+        wide=True,
+        switcher=create_quarter_switcher(
+            student_id, _student_slug(students, student_id), quarters, quarter, dashboard_path
+        ),
+    )
+
+
+def create_student_view(
+    metadata: dict[str, Any],
+    student_id: str,
+    dashboard_path: str = "dashboard-grades",
+) -> dict[str, Any]:
+    """Create a student's tab, which shows their current quarter.
+
+    Contains a section per quarter; each is only visible while the student's
+    Current Quarter sensor reports that quarter.
+    """
+    students = metadata["students"]
+    quarters = sorted(students[student_id].get("quarters", {}))
+    current = _student_role_entities(students, student_id)["current_quarter"]
+
+    sections: list[dict[str, Any]] = [{
+        "type": "grid",
+        "column_span": 2,
+        "cards": [
+            {
+                "type": "custom:mushroom-template-card",
+                "primary": _student_name(students, student_id),
+                "secondary": "Waiting for grades to determine the current quarter",
+                "icon": "mdi:calendar-question",
+                "color": "disabled",
+            },
+        ],
+        "visibility": _no_data(current),
+    }]
+    for quarter in quarters:
+        section = _student_page_section(students, student_id, quarter, quarters, dashboard_path)
+        section["visibility"] = [{"condition": "state", "entity": current, "state": quarter.upper()}]
+        sections.append(section)
+
+    # No icon: a view with an icon shows only the icon in the tab bar
+    return {
+        "title": _student_name(students, student_id),
+        "path": _student_slug(students, student_id),
+        "type": "sections",
+        "max_columns": 2,
+        "sections": sections,
+    }
+
+
+def create_student_quarter_view(
+    metadata: dict[str, Any],
+    student_id: str,
+    quarter: str,
+    dashboard_path: str = "dashboard-grades",
+) -> dict[str, Any]:
+    """Create the hidden page for one student's quarter (target of the quarter buttons)."""
+    students = metadata["students"]
+    quarters = sorted(students[student_id].get("quarters", {}))
+    return {
+        "title": f"{_student_name(students, student_id)} · {quarter.upper()}",
+        "path": f"{_student_slug(students, student_id)}-{quarter.lower()}",
+        "icon": f"mdi:numeric-{quarter[-1]}-box-outline",
+        "type": "sections",
+        # No back_path: the back arrow returns to the previous page
+        "subview": True,
+        "max_columns": 2,
+        "sections": [_student_page_section(students, student_id, quarter, quarters, dashboard_path)],
     }
 
 
@@ -989,6 +1132,7 @@ def generate_dashboard(
     metadata: dict[str, Any],
     dashboard_path: str = "dashboard-grades",
     student_order: list[str] | None = None,
+    layout: str = "per-student",
 ) -> dict[str, Any]:
     """Generate complete dashboard configuration from metadata.
 
@@ -996,6 +1140,8 @@ def generate_dashboard(
         metadata: The entity metadata dictionary
         dashboard_path: The base path for the dashboard (for navigation links)
         student_order: Optional list of student IDs to specify display order
+        layout: "per-student" (a tab per student with quarter buttons) or
+            "combined" (a tab per quarter with students side by side)
 
     Returns:
         Complete dashboard YAML structure
@@ -1016,8 +1162,16 @@ def generate_dashboard(
     all_quarters = sorted({q for s in students.values() for q in s.get("quarters", {})})
     _LOGGER.info("Found %d quarters: %s", len(all_quarters), all_quarters)
 
-    views = [create_now_view(metadata, all_quarters, dashboard_path, all_student_ids)]
-    views += [create_overview_view(metadata, q, dashboard_path, all_student_ids) for q in all_quarters]
+    if layout == "combined":
+        views = [create_now_view(metadata, all_quarters, dashboard_path, all_student_ids)]
+        views += [create_overview_view(metadata, q, dashboard_path, all_student_ids) for q in all_quarters]
+    else:
+        views = [create_student_view(metadata, sid, dashboard_path) for sid in all_student_ids]
+        views += [
+            create_student_quarter_view(metadata, sid, q, dashboard_path)
+            for sid in all_student_ids
+            for q in sorted(students[sid].get("quarters", {}))
+        ]
 
     for student_id in all_student_ids:
         student_data = students[student_id]
@@ -1115,6 +1269,13 @@ def main():
         default="dashboard-grades",
     )
     parser.add_argument(
+        "--layout",
+        choices=["per-student", "combined"],
+        help="per-student: a tab per student with quarter buttons (default); "
+             "combined: a tab per quarter with students side by side",
+        default="per-student",
+    )
+    parser.add_argument(
         "--student-order",
         type=str,
         help="Comma-separated list of student IDs to specify display order (e.g., '100001,100002')",
@@ -1204,7 +1365,7 @@ def main():
                 _LOGGER.warning("Student ID %s not found in metadata, skipping name assignment", student_id)
 
     # Generate dashboard
-    dashboard = generate_dashboard(metadata, args.dashboard_path, student_order)
+    dashboard = generate_dashboard(metadata, args.dashboard_path, student_order, args.layout)
 
     # Write output
     _LOGGER.info("Writing dashboard to %s", args.output)
